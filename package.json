@@ -1,0 +1,34 @@
+{
+  "name": "copy-files-to-clipboard-llm",
+  "displayName": "copy-files-to-clipboard-llm",
+  "description": "Copies the contents of selected files in the VS Code explorer (with file names) to the clipboard in a form suited for LLM's",
+  "version": "0.0.1",
+  "publisher": "yourPublisherName",
+  "engines": {
+    "vscode": "^1.70.0"
+  },
+  "activationEvents": [
+    "onCommand:extension.copyFilesToClipboard"
+  ],
+  "main": "./extension.js",
+  "contributes": {
+    "commands": [
+      {
+        "command": "extension.copyFilesToClipboard",
+        "title": "Copy Files to Clipboard (for LLMs)"
+      }
+    ],
+    "menus": {
+      "explorer/context": [
+        {
+          "command": "extension.copyFilesToClipboard",
+          "when": "explorerResourceIsFolder == false",
+          "group": "navigation"
+        }
+      ]
+    }
+  },
+  "scripts": {
+    "test": "echo \"No tests yet\""
+  }
+}
