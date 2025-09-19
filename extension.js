@@ -4,6 +4,33 @@ const path = require('path');
 const SELECTION_HISTORY_KEY = 'copyFilesToClipboard.selectionHistory';
 
 /**
+ * A helper function to format a date into a "time ago" string.
+ * @param {string} isoString The ISO string of the date to format.
+ * @returns {string} A formatted string like "5 minutes ago".
+ */
+function formatTimeAgo(isoString) {
+    const date = new Date(isoString);
+    const now = new Date();
+    const seconds = Math.round((now - date) / 1000);
+    const minutes = Math.round(seconds / 60);
+    const hours = Math.round(minutes / 60);
+    const days = Math.round(hours / 24);
+
+    if (seconds < 60) {
+        return 'Just now';
+    } else if (minutes < 60) {
+        return `${minutes} minute${minutes > 1 ? 's' : ''} ago`;
+    } else if (hours < 24) {
+        return `${hours} hour${hours > 1 ? 's' : ''} ago`;
+    } else if (days < 7) {
+        return `${days} day${days > 1 ? 's' : ''} ago`;
+    }
+
+    // Fallback for dates older than a week
+    return date.toLocaleDateString();
+}
+
+/**
  * @param {vscode.ExtensionContext} context
  */
 function activate(context) {
@@ -28,20 +55,47 @@ function activate(context) {
 
     context.subscriptions.push(copyDisposable);
 
-    // Commands to copy previous selections
-    for (let i = 1; i <= 3; i++) {
-        let disposable = vscode.commands.registerCommand(`extension.copyPreviousSelection${i}`, async () => {
-            const history = context.workspaceState.get(SELECTION_HISTORY_KEY, []);
-            if (history.length >= i) {
-                const filePaths = history[i - 1];
-                const fileUris = filePaths.map(filePath => vscode.Uri.file(filePath));
-                await copyFiles(fileUris, context);
-            } else {
-                vscode.window.showWarningMessage('No selection found in history.');
-            }
+    // Command to show the history and copy a previous selection
+    let historyDisposable = vscode.commands.registerCommand('extension.copyFromHistory', async () => {
+        const history = context.workspaceState.get(SELECTION_HISTORY_KEY, []);
+        if (history.length === 0) {
+            vscode.window.showInformationMessage('No selection history found.');
+            return;
+        }
+
+        const quickPickLabels = ["Last Selection", "Previous Selection", "Oldest Selection"];
+
+        const quickPickItems = history.map((selection, index) => {
+            // Find the common workspace folder for the selected files to create relative paths
+            const workspaceFolder = vscode.workspace.getWorkspaceFolder(vscode.Uri.file(selection.files[0]));
+            const fileList = selection.files.map(filePath => {
+                if (workspaceFolder) {
+                    // Display the path relative to the workspace root for clarity
+                    return path.relative(workspaceFolder.uri.fsPath, filePath);
+                }
+                // Fallback to the base name if not in a workspace
+                return path.basename(filePath);
+            }).join(' | '); // Use a separator for the single-line detail view
+
+            return {
+                label: quickPickLabels[index] || `Selection ${index + 1}`, // Main title
+                description: `(${formatTimeAgo(selection.timestamp)})`,      // "Time ago" next to the title
+                detail: fileList,                                     // List of files below the title
+                filePaths: selection.files
+            };
         });
-        context.subscriptions.push(disposable);
-    }
+
+        const selectedItem = await vscode.window.showQuickPick(quickPickItems, {
+            placeHolder: 'Select a previous file selection to copy'
+        });
+
+        if (selectedItem) {
+            const fileUris = selectedItem.filePaths.map(filePath => vscode.Uri.file(filePath));
+            await copyFiles(fileUris, context);
+        }
+    });
+
+    context.subscriptions.push(historyDisposable);
 
     // Initialize the context for the when clauses
     const history = context.workspaceState.get(SELECTION_HISTORY_KEY, []);
@@ -54,9 +108,14 @@ function activate(context) {
  */
 function updateSelectionHistory(filePaths, context) {
     let history = context.workspaceState.get(SELECTION_HISTORY_KEY, []);
-    // Add the new selection to the beginning of the history
-    history.unshift(filePaths);
-    // Keep only the last 3 selections
+
+    const newEntry = {
+        timestamp: new Date().toISOString(),
+        files: filePaths
+    };
+
+    history.unshift(newEntry);
+
     if (history.length > 3) {
         history = history.slice(0, 3);
     }
