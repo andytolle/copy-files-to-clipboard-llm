@@ -2,13 +2,16 @@
   "name": "copy-files-to-clipboard-llm",
   "displayName": "copy-files-to-clipboard-llm",
   "description": "Copies the contents of selected files in the VS Code explorer (with folder and file names) to the clipboard in a form suited for LLM's",
-  "version": "0.0.2",
+  "version": "0.0.3",
   "publisher": "AI_Andy__",
   "engines": {
     "vscode": "^1.70.0"
   },
   "activationEvents": [
-    "onCommand:extension.copyFilesToClipboard"
+    "onCommand:extension.copyFilesToClipboard",
+    "onCommand:extension.copyPreviousSelection1",
+    "onCommand:extension.copyPreviousSelection2",
+    "onCommand:extension.copyPreviousSelection3"
   ],
   "main": "./extension.js",
   "contributes": {
@@ -16,6 +19,18 @@
       {
         "command": "extension.copyFilesToClipboard",
         "title": "Copy Files to Clipboard (for LLMs)"
+      },
+      {
+        "command": "extension.copyPreviousSelection1",
+        "title": "Last Selection"
+      },
+      {
+        "command": "extension.copyPreviousSelection2",
+        "title": "Previous Selection"
+      },
+      {
+        "command": "extension.copyPreviousSelection3",
+        "title": "First Selection"
       }
     ],
     "menus": {
@@ -24,9 +39,37 @@
           "command": "extension.copyFilesToClipboard",
           "when": "explorerResourceIsFolder == false",
           "group": "navigation"
+        },
+        {
+          "submenu": "copy-files-to-clipboard-llm.previousSelections",
+          "when": "explorerResourceIsFolder == false && copy-files-to-clipboard-llm.historySize > 0",
+          "group": "navigation"
+        }
+      ],
+      "copy-files-to-clipboard-llm.previousSelections": [
+        {
+          "command": "extension.copyPreviousSelection1",
+          "when": "copy-files-to-clipboard-llm.historySize >= 1",
+          "group": "navigation"
+        },
+        {
+          "command": "extension.copyPreviousSelection2",
+          "when": "copy-files-to-clipboard-llm.historySize >= 2",
+          "group": "navigation"
+        },
+        {
+          "command": "extension.copyPreviousSelection3",
+          "when": "copy-files-to-clipboard-llm.historySize >= 3",
+          "group": "navigation"
         }
       ]
-    }
+    },
+    "submenus": [
+      {
+        "id": "copy-files-to-clipboard-llm.previousSelections",
+        "label": "Copy Previous Selection of Files to Clipboard (for LLMs) >"
+      }
+    ]
   },
   "scripts": {
     "test": "echo \"No tests yet\""
