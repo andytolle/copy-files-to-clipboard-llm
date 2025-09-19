@@ -146,7 +146,7 @@ async function copyFiles(files, context) {
             const fileContentBytes = await vscode.workspace.fs.readFile(file);
             const fileContent = Buffer.from(fileContentBytes).toString('utf8');
             const relativePath = path.relative(workspaceFolderPath, file.fsPath);
-            finalString += `\`\`\` ${relativePath}\n${fileContent}\n\`\`\`\n\n`;
+            finalString += `\`\`\`${relativePath}\n${fileContent}\n\`\`\`\n\n`;
         } catch (err) {
             vscode.window.showErrorMessage(`Error reading file ${file.fsPath}: ${err}`);
         }
