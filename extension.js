@@ -1,6 +1,6 @@
 const vscode = require('vscode');
 const path = require('path');
-const { v4: uuidv4 } = require('uuid'); // Use a UUID for unique IDs
+const { v4: uuidv4 } = require('uuid');
 
 const SELECTION_HISTORY_KEY = 'copyFilesToClipboard.selectionHistory';
 
@@ -12,11 +12,9 @@ class HistoryDataProvider {
         this._onDidChangeTreeData = new vscode.EventEmitter();
         this.onDidChangeTreeData = this._onDidChangeTreeData.event;
         this.activeSelectionId = null;
+        this.activeEditorFilePath = null; // Track the active file in the editor
     }
 
-    /**
-     * @param {string} selectionId
-     */
     viewSelection(selectionId) {
         this.activeSelectionId = selectionId;
         vscode.commands.executeCommand('setContext', 'copy-files-to-clipboard-llm.viewVisible', true);
@@ -30,7 +28,7 @@ class HistoryDataProvider {
     }
 
     refresh() {
-        this._onDidChangeTreeData.fire();
+        this._onDidChangeTreeData.fire(undefined);
     }
 
     getTreeItem(element) {
@@ -50,27 +48,52 @@ class HistoryDataProvider {
         }
 
         if (element) { // Child nodes (files)
-            const workspaceFolder = vscode.workspace.getWorkspaceFolder(vscode.Uri.file(element.filePaths[0]));
-            return Promise.resolve(element.filePaths.map(filePath => {
-                const relativePath = workspaceFolder ?
+            const workspaceFolder = vscode.workspace.getWorkspaceFolder(vscode.Uri.file(activeSelection.files[0] || ''));
+
+            const selectionFiles = new Set(activeSelection.files);
+            let displayPaths = [...activeSelection.files];
+
+            // If the active file is not in the selection, add it to our display list
+            if (this.activeEditorFilePath && !selectionFiles.has(this.activeEditorFilePath)) {
+                displayPaths.push(this.activeEditorFilePath);
+            }
+
+            // Create a sortable list of objects with relative paths
+            const fileItems = displayPaths.map(filePath => ({
+                filePath,
+                relativePath: workspaceFolder ?
                     path.relative(workspaceFolder.uri.fsPath, filePath) :
-                    path.basename(filePath);
+                    path.basename(filePath)
+            }));
+
+            // Sort alphabetically by relative path
+            fileItems.sort((a, b) => a.relativePath.localeCompare(b.relativePath));
+
+            return Promise.resolve(fileItems.map(({ filePath, relativePath }) => {
+                const isInSelection = selectionFiles.has(filePath);
+                const isSelectedInExplorer = filePath === this.activeEditorFilePath;
 
                 const item = new vscode.TreeItem(relativePath, vscode.TreeItemCollapsibleState.None);
                 item.resourceUri = vscode.Uri.file(filePath);
-                item.contextValue = 'file';
+
+                if (isInSelection) {
+                    item.contextValue = 'file'; // Enables the "Remove" context menu item
+                    if (isSelectedInExplorer) {
+                        // Use a TreeItemLabel to apply highlight (looks bold)
+                        item.label = { label: relativePath, highlights: [[0, relativePath.length]] };
+                    }
+                } else {
+                    // This is the file selected in explorer but not in our set
+                    item.contextValue = 'file-to-add'; // Prevents "Remove" context menu
+                    item.iconPath = new vscode.ThemeIcon('add', new vscode.ThemeColor('errorForeground'));
+                    item.description = "(Not in selection)";
+                }
+
                 item.command = {
                     command: 'historyView.revealFile',
                     title: "Reveal File",
                     arguments: [item.resourceUri]
                 };
-                // Highlight if it's the active file
-                if (vscode.window.activeTextEditor && vscode.window.activeTextEditor.document.uri.fsPath === filePath) {
-                     item.iconPath = new vscode.ThemeIcon('file-code');
-                     item.description = "(active)";
-                } else {
-                     item.iconPath = new vscode.ThemeIcon('file');
-                }
 
                 return item;
             }));
@@ -78,7 +101,6 @@ class HistoryDataProvider {
             const rootItem = new vscode.TreeItem(activeSelection.name, vscode.TreeItemCollapsibleState.Expanded);
             rootItem.contextValue = 'history';
             rootItem.description = `(${activeSelection.files.length} files)`;
-            rootItem.filePaths = activeSelection.files; // Pass files to children
             rootItem.selectionId = activeSelection.id;
             return Promise.resolve([rootItem]);
         }
@@ -95,14 +117,20 @@ function activate(context) {
     const historyDataProvider = new HistoryDataProvider(context);
     vscode.window.registerTreeDataProvider('historyView', historyDataProvider);
 
-    vscode.window.onDidChangeActiveTextEditor(() => {
-        if(historyDataProvider.activeSelectionId) {
+    // Track active editor to provide visual feedback in the tree view
+    const updateActiveFile = () => {
+        const editor = vscode.window.activeTextEditor;
+        historyDataProvider.activeEditorFilePath = editor ? editor.document.uri.fsPath : null;
+        if (historyDataProvider.activeSelectionId) {
             historyDataProvider.refresh();
         }
-    });
+    };
+
+    context.subscriptions.push(vscode.window.onDidChangeActiveTextEditor(updateActiveFile));
 
     // --- Command Registrations ---
-
+    // (Existing commands are unchanged)
+    
     // (Original) Copy selected files to clipboard
     context.subscriptions.push(vscode.commands.registerCommand('extension.copyFilesToClipboard', async (fileUri, selectedUris) => {
         let files = getSelectedFiles(fileUri, selectedUris);
@@ -158,6 +186,7 @@ function activate(context) {
 
     context.subscriptions.push(vscode.commands.registerCommand('historyView.openInView', (selectionId) => {
         historyDataProvider.viewSelection(selectionId);
+        updateActiveFile(); // Ensure view is correct on open
     }));
 
     context.subscriptions.push(vscode.commands.registerCommand('historyView.closeView', () => {
@@ -226,10 +255,11 @@ function activate(context) {
     }));
 
 
-    // Initialize the context for the when clauses
+    // Initialize context and set initial state
     const history = context.workspaceState.get(SELECTION_HISTORY_KEY, []);
     vscode.commands.executeCommand('setContext', 'copy-files-to-clipboard-llm.historySize', history.length);
     vscode.commands.executeCommand('setContext', 'copy-files-to-clipboard-llm.viewVisible', false);
+    updateActiveFile(); // Set initial active file state
 }
 
 // --- Helper Functions ---
@@ -283,8 +313,8 @@ function updateSelectionHistory(filePaths, context, name) {
         files: filePaths
     };
     history.unshift(newEntry);
-    if (history.length > 10) { // Increased history limit
-        history = history.slice(0, 10);
+    if (history.length > 20) { // Increased history limit
+        history = history.slice(0, 20);
     }
     context.workspaceState.update(SELECTION_HISTORY_KEY, history);
     vscode.commands.executeCommand('setContext', 'copy-files-to-clipboard-llm.historySize', history.length);
@@ -326,12 +356,14 @@ async function copyFiles(files, context) {
     let finalString = '';
     for (const file of files) {
         try {
-            const fileContentBytes = await vscode.workspace.fs.readFile(file);
+            const fileUri = vscode.Uri.isUri(file) ? file : vscode.Uri.file(file);
+            const fileContentBytes = await vscode.workspace.fs.readFile(fileUri);
             const fileContent = Buffer.from(fileContentBytes).toString('utf8');
-            const relativePath = path.relative(workspaceFolderPath, file.fsPath);
+            const relativePath = path.relative(workspaceFolderPath, fileUri.fsPath);
             finalString += `\`\`\`${relativePath}\n${fileContent}\n\`\`\`\n\n`;
         } catch (err) {
-            vscode.window.showErrorMessage(`Error reading file ${file.fsPath}: ${err}`);
+            const filePath = vscode.Uri.isUri(file) ? file.fsPath : file;
+            vscode.window.showErrorMessage(`Error reading file ${filePath}: ${err}`);
         }
     }
     await vscode.env.clipboard.writeText(finalString);
