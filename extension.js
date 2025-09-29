@@ -229,6 +229,28 @@ function activate(context) {
         }
     }));
 
+    context.subscriptions.push(vscode.commands.registerCommand('historyView.addSelectedFiles', async (fileUri, selectedUris) => {
+        if (!historyDataProvider.activeSelectionId) {
+            vscode.window.showWarningMessage('There is no active LLM selection to add files to. Please use the "Copy From History..." command to open a selection for editing.');
+            return;
+        }
+
+        const files = getSelectedFiles(fileUri, selectedUris);
+        if (!files) return;
+
+        const filePathsToAdd = files.map(uri => uri.fsPath);
+
+        const history = context.workspaceState.get(SELECTION_HISTORY_KEY, []);
+        const selection = history.find(s => s.id === historyDataProvider.activeSelectionId);
+
+        if (selection) {
+            // Use a Set to prevent duplicates
+            const updatedFiles = Array.from(new Set([...selection.files, ...filePathsToAdd]));
+            updateSelectionProperty(context, selection.id, 'files', updatedFiles);
+            historyDataProvider.refresh();
+        }
+    }));
+
     context.subscriptions.push(vscode.commands.registerCommand('historyView.removeFile', async (fileItem) => {
         if (!historyDataProvider.activeSelectionId) return;
 

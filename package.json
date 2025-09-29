@@ -55,6 +55,10 @@
       {
         "command": "historyView.revealFile",
         "title": "Reveal in Explorer"
+      },
+      {
+        "command": "historyView.addSelectedFiles",
+        "title": "Add to LLM Copy Selection"
       }
     ],
     "views": {
@@ -76,6 +80,11 @@
         {
           "command": "extension.copyFromHistory",
           "when": "copy-files-to-clipboard-llm.historySize > 0",
+          "group": "navigation"
+        },
+        {
+          "command": "historyView.addSelectedFiles",
+          "when": "copy-files-to-clipboard-llm.viewVisible",
           "group": "navigation"
         }
       ],
