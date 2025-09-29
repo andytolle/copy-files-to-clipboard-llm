@@ -12,7 +12,7 @@ class HistoryDataProvider {
         this._onDidChangeTreeData = new vscode.EventEmitter();
         this.onDidChangeTreeData = this._onDidChangeTreeData.event;
         this.activeSelectionId = null;
-        this.activeEditorFilePath = null; // Track the active file in the editor
+        this.activeEditorFilePath = null; // Track the single active file in the editor
     }
 
     viewSelection(selectionId) {
@@ -51,12 +51,13 @@ class HistoryDataProvider {
             const workspaceFolder = vscode.workspace.getWorkspaceFolder(vscode.Uri.file(activeSelection.files[0] || ''));
 
             const selectionFiles = new Set(activeSelection.files);
-            let displayPaths = [...activeSelection.files];
-
-            // If the active file is not in the selection, add it to our display list
-            if (this.activeEditorFilePath && !selectionFiles.has(this.activeEditorFilePath)) {
-                displayPaths.push(this.activeEditorFilePath);
+            
+            // Use a Set to ensure the active file path is only added once if it's not in the selection
+            const displayPathsSet = new Set(activeSelection.files);
+            if (this.activeEditorFilePath) {
+                displayPathsSet.add(this.activeEditorFilePath);
             }
+            const displayPaths = Array.from(displayPathsSet);
 
             // Create a sortable list of objects with relative paths
             const fileItems = displayPaths.map(filePath => ({
@@ -198,17 +199,23 @@ function activate(context) {
         const history = context.workspaceState.get(SELECTION_HISTORY_KEY, []);
         const selection = history.find(s => s.id === historyDataProvider.activeSelectionId);
         if (selection) {
+            // Convert file paths from history back to Uris for the copy function
             await copyFiles(selection.files.map(f => vscode.Uri.file(f)), context);
             historyDataProvider.closeView();
         }
     }));
 
     context.subscriptions.push(vscode.commands.registerCommand('historyView.renameSelection', async (historyItem) => {
+        // Safely get the current name, whether label is a string or a TreeItemLabel object
+        const currentName = typeof historyItem.label === 'string'
+            ? historyItem.label
+            : historyItem.label.label;
+    
         const newName = await vscode.window.showInputBox({
             prompt: "Enter a new name for this selection",
-            value: historyItem.label.label // Access the label property of the TreeItemLabel
+            value: currentName
         });
-
+    
         if (newName) {
             updateSelectionProperty(context, historyItem.selectionId, 'name', newName);
             historyDataProvider.refresh();
@@ -244,7 +251,7 @@ function activate(context) {
         const selection = history.find(s => s.id === historyDataProvider.activeSelectionId);
 
         if (selection) {
-            // Use a Set to prevent duplicates
+            // Use a Set to prevent duplicates while adding the new files
             const updatedFiles = Array.from(new Set([...selection.files, ...filePathsToAdd]));
             updateSelectionProperty(context, selection.id, 'files', updatedFiles);
             historyDataProvider.refresh();
@@ -321,38 +328,53 @@ function updateSelectionProperty(context, selectionId, property, value) {
     const index = history.findIndex(s => s.id === selectionId);
     if (index !== -1) {
         history[index][property] = value;
-        history[index].timestamp = new Date().toISOString();
+        // Also update the timestamp to move it to the top of the history list later if needed
+        history[index].timestamp = new Date().toISOString(); 
         context.workspaceState.update(SELECTION_HISTORY_KEY, history);
     }
 }
 
 async function copyFiles(files, context) {
-    if (files.length === 0) {
+    // This function now expects an array of vscode.Uri objects
+    if (!files || files.length === 0) {
         vscode.window.showWarningMessage('No files to copy.');
         return;
     }
-    const workspaceFolder = vscode.workspace.getWorkspaceFolder(vscode.Uri.file(files[0]));
+
+    const workspaceFolder = vscode.workspace.getWorkspaceFolder(files[0]);
     if (!workspaceFolder) {
-        vscode.window.showErrorMessage('Could not find the workspace for the selected files.');
+        vscode.window.showErrorMessage('Could not find a workspace for the selected files. Please open the containing folder in VS Code.');
         return;
     }
     const workspaceFolderPath = workspaceFolder.uri.fsPath;
     let finalString = '';
-    for (const file of files) {
+    let errorCount = 0;
+
+    for (const fileUri of files) {
         try {
-            const fileUri = vscode.Uri.isUri(file) ? file : vscode.Uri.file(file);
             const fileContentBytes = await vscode.workspace.fs.readFile(fileUri);
             const fileContent = Buffer.from(fileContentBytes).toString('utf8');
             const relativePath = path.relative(workspaceFolderPath, fileUri.fsPath);
             finalString += `\`\`\`${relativePath}\n${fileContent}\n\`\`\`\n\n`;
         } catch (err) {
-            const filePath = vscode.Uri.isUri(file) ? file.fsPath : file;
-            vscode.window.showErrorMessage(`Error reading file ${filePath}: ${err}`);
+            errorCount++;
+            vscode.window.showErrorMessage(`Error reading file ${fileUri.fsPath}: ${err.message}`);
         }
     }
-    await vscode.env.clipboard.writeText(finalString);
-    vscode.window.showInformationMessage(`${files.length} file(s) copied to clipboard!`);
+
+    if (errorCount > 0 && finalString.length === 0) {
+        vscode.window.showErrorMessage(`Failed to read all ${errorCount} selected file(s).`);
+        return;
+    }
+
+    if (finalString.length > 0) {
+        await vscode.env.clipboard.writeText(finalString);
+        vscode.window.showInformationMessage(`${files.length - errorCount} file(s) copied to clipboard!`);
+    } else if (errorCount === 0) {
+        vscode.window.showWarningMessage('No files were copied.');
+    }
 }
+
 
 function deactivate() {}
 

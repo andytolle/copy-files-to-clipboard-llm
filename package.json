@@ -8,6 +8,7 @@
     "vscode": "^1.70.0"
   },
   "activationEvents": [
+    "onStartupFinished",
     "onCommand:extension.copyFilesToClipboard",
     "onCommand:extension.copyFromHistory"
   ],
