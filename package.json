@@ -43,8 +43,9 @@
         "icon": "$(trash)"
       },
       {
-        "command": "historyView.addFile",
-        "title": "Add Active File to This Selection"
+        "command": "historyView.addFileFromView",
+        "title": "Add",
+        "icon": "$(add)"
       },
       {
         "command": "historyView.closeView",
@@ -85,11 +86,6 @@
           "group": "navigation@1"
         },
         {
-          "command": "historyView.addFile",
-          "when": "view == historyView",
-          "group": "navigation@2"
-        },
-        {
           "command": "historyView.closeView",
           "when": "view == historyView",
           "group": "navigation@3"
@@ -99,6 +95,11 @@
         {
           "command": "historyView.renameSelection",
           "when": "view == historyView && viewItem == 'history'",
+          "group": "inline"
+        },
+        {
+          "command": "historyView.addFileFromView",
+          "when": "view == historyView && viewItem == 'file-to-add'",
           "group": "inline"
         },
         {

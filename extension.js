@@ -77,15 +77,14 @@ class HistoryDataProvider {
                 item.resourceUri = vscode.Uri.file(filePath);
 
                 if (isInSelection) {
-                    item.contextValue = 'file'; // Enables the "Remove" context menu item
+                    item.contextValue = 'file'; // Enables the "Remove" context menu icon
                     if (isSelectedInExplorer) {
-                        // Use a TreeItemLabel to apply highlight (looks bold)
-                        item.label = { label: relativePath, highlights: [[0, relativePath.length]] };
+                        item.label = { label: relativePath, highlights: [[0, relativePath.length]] }; // Bold effect
                     }
                 } else {
                     // This is the file selected in explorer but not in our set
-                    item.contextValue = 'file-to-add'; // Prevents "Remove" context menu
-                    item.iconPath = new vscode.ThemeIcon('add', new vscode.ThemeColor('errorForeground'));
+                    item.contextValue = 'file-to-add'; // Enables the "Add" context menu icon
+                    item.iconPath = new vscode.ThemeIcon('add'); // Use a neutral plus icon
                     item.description = "(Not in selection)";
                 }
 
@@ -117,7 +116,6 @@ function activate(context) {
     const historyDataProvider = new HistoryDataProvider(context);
     vscode.window.registerTreeDataProvider('historyView', historyDataProvider);
 
-    // Track active editor to provide visual feedback in the tree view
     const updateActiveFile = () => {
         const editor = vscode.window.activeTextEditor;
         historyDataProvider.activeEditorFilePath = editor ? editor.document.uri.fsPath : null;
@@ -129,9 +127,7 @@ function activate(context) {
     context.subscriptions.push(vscode.window.onDidChangeActiveTextEditor(updateActiveFile));
 
     // --- Command Registrations ---
-    // (Existing commands are unchanged)
-    
-    // (Original) Copy selected files to clipboard
+
     context.subscriptions.push(vscode.commands.registerCommand('extension.copyFilesToClipboard', async (fileUri, selectedUris) => {
         let files = getSelectedFiles(fileUri, selectedUris);
         if (!files) return;
@@ -141,7 +137,6 @@ function activate(context) {
         updateSelectionHistory(filePaths, context, `Selection from ${new Date().toLocaleTimeString()}`);
     }));
 
-    // (Updated) Show history quick pick
     context.subscriptions.push(vscode.commands.registerCommand('extension.copyFromHistory', async () => {
         const history = context.workspaceState.get(SELECTION_HISTORY_KEY, []);
         if (history.length === 0) {
@@ -164,7 +159,7 @@ function activate(context) {
         quickPick.items = quickPickItems;
         quickPick.placeholder = 'Select a previous file selection to copy or edit';
 
-        quickPick.onDidAccept(async () => {
+        quickPick.onDidAccept(async (e) => {
             const selectedItem = quickPick.selectedItems[0];
             if (selectedItem) {
                 const selection = history.find(s => s.id === selectedItem.selectionId);
@@ -182,16 +177,17 @@ function activate(context) {
         quickPick.show();
     }));
 
-    // --- New View-Related Commands ---
+    // --- View-Related Commands ---
 
     context.subscriptions.push(vscode.commands.registerCommand('historyView.openInView', (selectionId) => {
         historyDataProvider.viewSelection(selectionId);
-        updateActiveFile(); // Ensure view is correct on open
+        updateActiveFile();
     }));
 
     context.subscriptions.push(vscode.commands.registerCommand('historyView.closeView', () => {
         historyDataProvider.closeView();
     }));
+
      context.subscriptions.push(vscode.commands.registerCommand('historyView.revealFile', (fileUri) => {
         vscode.commands.executeCommand('revealInExplorer', fileUri);
     }));
@@ -210,7 +206,7 @@ function activate(context) {
     context.subscriptions.push(vscode.commands.registerCommand('historyView.renameSelection', async (historyItem) => {
         const newName = await vscode.window.showInputBox({
             prompt: "Enter a new name for this selection",
-            value: historyItem.label
+            value: historyItem.label.label // Access the label property of the TreeItemLabel
         });
 
         if (newName) {
@@ -219,15 +215,10 @@ function activate(context) {
         }
     }));
 
-    context.subscriptions.push(vscode.commands.registerCommand('historyView.addFile', async () => {
-        const editor = vscode.window.activeTextEditor;
-        if (!editor) {
-            vscode.window.showWarningMessage("No active file editor to add.");
-            return;
-        }
+    context.subscriptions.push(vscode.commands.registerCommand('historyView.addFileFromView', async (fileItem) => {
         if (!historyDataProvider.activeSelectionId) return;
 
-        const filePath = editor.document.uri.fsPath;
+        const filePath = fileItem.resourceUri.fsPath;
         const history = context.workspaceState.get(SELECTION_HISTORY_KEY, []);
         const selection = history.find(s => s.id === historyDataProvider.activeSelectionId);
 
@@ -235,8 +226,6 @@ function activate(context) {
             const updatedFiles = [...selection.files, filePath];
             updateSelectionProperty(context, selection.id, 'files', updatedFiles);
             historyDataProvider.refresh();
-        } else {
-             vscode.window.showWarningMessage("File is already in the selection.");
         }
     }));
 
@@ -255,39 +244,29 @@ function activate(context) {
     }));
 
 
-    // Initialize context and set initial state
+    // Initialize context
     const history = context.workspaceState.get(SELECTION_HISTORY_KEY, []);
     vscode.commands.executeCommand('setContext', 'copy-files-to-clipboard-llm.historySize', history.length);
     vscode.commands.executeCommand('setContext', 'copy-files-to-clipboard-llm.viewVisible', false);
-    updateActiveFile(); // Set initial active file state
+    updateActiveFile();
 }
 
 // --- Helper Functions ---
 
-/**
- * @param {string} isoString
- * @returns {string}
- */
 function formatTimeAgo(isoString) {
     const date = new Date(isoString);
     const now = new Date();
     const seconds = Math.round((now - date) / 1000);
-    const minutes = Math.round(seconds / 60);
-    const hours = Math.round(minutes / 60);
-    const days = Math.round(hours / 24);
-
     if (seconds < 60) return 'Just now';
+    const minutes = Math.round(seconds / 60);
     if (minutes < 60) return `${minutes} minute${minutes > 1 ? 's' : ''} ago`;
+    const hours = Math.round(minutes / 60);
     if (hours < 24) return `${hours} hour${hours > 1 ? 's' : ''} ago`;
+    const days = Math.round(hours / 24);
     if (days < 7) return `${days} day${days > 1 ? 's' : ''} ago`;
     return date.toLocaleDateString();
 }
 
-/**
- * @param {vscode.Uri | undefined} fileUri
- * @param {vscode.Uri[] | undefined} selectedUris
- * @returns {vscode.Uri[]|null}
- */
 function getSelectedFiles(fileUri, selectedUris) {
     if (Array.isArray(selectedUris) && selectedUris.length > 0) {
         return selectedUris;
@@ -299,11 +278,6 @@ function getSelectedFiles(fileUri, selectedUris) {
     return null;
 }
 
-/**
- * @param {string[]} filePaths
- * @param {vscode.ExtensionContext} context
- * @param {string} name
- */
 function updateSelectionHistory(filePaths, context, name) {
     let history = context.workspaceState.get(SELECTION_HISTORY_KEY, []);
     const newEntry = {
@@ -313,41 +287,29 @@ function updateSelectionHistory(filePaths, context, name) {
         files: filePaths
     };
     history.unshift(newEntry);
-    if (history.length > 20) { // Increased history limit
+    if (history.length > 20) {
         history = history.slice(0, 20);
     }
     context.workspaceState.update(SELECTION_HISTORY_KEY, history);
     vscode.commands.executeCommand('setContext', 'copy-files-to-clipboard-llm.historySize', history.length);
 }
 
-/**
- * @param {vscode.ExtensionContext} context
- * @param {string} selectionId
- * @param {string} property
- * @param {any} value
- */
 function updateSelectionProperty(context, selectionId, property, value) {
     let history = context.workspaceState.get(SELECTION_HISTORY_KEY, []);
     const index = history.findIndex(s => s.id === selectionId);
     if (index !== -1) {
         history[index][property] = value;
-        // Also update timestamp on modification
         history[index].timestamp = new Date().toISOString();
         context.workspaceState.update(SELECTION_HISTORY_KEY, history);
     }
 }
 
-
-/**
- * @param {vscode.Uri[]} files
- * @param {vscode.ExtensionContext} context
- */
 async function copyFiles(files, context) {
     if (files.length === 0) {
         vscode.window.showWarningMessage('No files to copy.');
         return;
     }
-    const workspaceFolder = vscode.workspace.getWorkspaceFolder(files[0]);
+    const workspaceFolder = vscode.workspace.getWorkspaceFolder(vscode.Uri.file(files[0]));
     if (!workspaceFolder) {
         vscode.window.showErrorMessage('Could not find the workspace for the selected files.');
         return;
