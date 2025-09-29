@@ -1,8 +1,8 @@
 {
   "name": "copy-files-to-clipboard-llm",
-  "displayName": "Selection Set Manager",
-  "description": "Copies and manages sets of selected files for sharing with LLMs or other tools.",
-  "version": "0.1.0",
+  "displayName": "copy-files-to-clipboard-llm",
+  "description": "Copies the contents of selected files in the VS Code explorer (with folder and file names) to the clipboard in a form suited for LLM's",
+  "version": "0.0.6",
   "publisher": "AI_Andy__",
   "engines": {
     "vscode": "^1.70.0"
@@ -13,91 +13,97 @@
   ],
   "main": "./extension.js",
   "contributes": {
-    "viewsContainers": {
-      "activitybar": [
-        {
-          "id": "selection-set-explorer",
-          "title": "Selection Sets",
-          "icon": "images/icon.svg" 
-        }
-      ]
-    },
-    "views": {
-      "selection-set-explorer": [
-        {
-          "id": "selectionSetEditorView",
-          "name": "Editing Selection Set",
-          "when": "selectionHistory.isEditing"
-        }
-      ]
-    },
     "commands": [
       {
         "command": "extension.copyFilesToClipboard",
-        "title": "Copy Files and Create Selection Set"
+        "title": "Copy Files to Clipboard (for LLMs)"
       },
       {
         "command": "extension.copyFromHistory",
-        "title": "Copy From Selection Set..."
+        "title": "Copy From History (for LLMs)..."
       },
       {
-        "command": "selectionSet.edit",
-        "title": "Edit Set",
+        "command": "historyView.openInView",
+        "title": "Edit Selection",
         "icon": "$(edit)"
       },
       {
-        "command": "selectionSet.addFile",
-        "title": "Add to Active Selection Set"
-      },
-      {
-        "command": "selectionSet.removeFile",
-        "title": "Remove File from Set"
-      },
-      {
-        "command": "selectionSet.rename",
-        "title": "Rename Set",
-        "icon": "$(edit)"
-      },
-      {
-        "command": "selectionSet.saveAndCopy",
-        "title": "Copy Set to Clipboard and Close",
+        "command": "historyView.copySelection",
+        "title": "Copy Selection to Clipboard",
         "icon": "$(clippy)"
+      },
+      {
+        "command": "historyView.renameSelection",
+        "title": "Rename",
+        "icon": "$(edit)"
+      },
+      {
+        "command": "historyView.removeFile",
+        "title": "Remove",
+        "icon": "$(trash)"
+      },
+      {
+        "command": "historyView.addFile",
+        "title": "Add Active File to This Selection"
+      },
+      {
+        "command": "historyView.closeView",
+        "title": "Close",
+        "icon": "$(close)"
+      },
+      {
+        "command": "historyView.revealFile",
+        "title": "Reveal in Explorer"
       }
     ],
+    "views": {
+      "explorer": [
+        {
+          "id": "historyView",
+          "name": "LLM Copy Selection",
+          "when": "copy-files-to-clipboard-llm.viewVisible"
+        }
+      ]
+    },
     "menus": {
       "explorer/context": [
         {
           "command": "extension.copyFilesToClipboard",
           "when": "explorerResourceIsFolder == false",
-          "group": "navigation@1"
+          "group": "navigation"
         },
         {
           "command": "extension.copyFromHistory",
           "when": "copy-files-to-clipboard-llm.historySize > 0",
-          "group": "navigation@2"
-        },
-        {
-          "command": "selectionSet.addFile",
-          "when": "selectionHistory.isEditing",
-          "group": "navigation@3"
+          "group": "navigation"
         }
       ],
       "view/title": [
         {
-          "command": "selectionSet.saveAndCopy",
-          "when": "view == selectionSetEditorView",
+          "command": "historyView.copySelection",
+          "when": "view == historyView",
           "group": "navigation@1"
         },
         {
-          "command": "selectionSet.rename",
-          "when": "view == selectionSetEditorView",
+          "command": "historyView.addFile",
+          "when": "view == historyView",
           "group": "navigation@2"
+        },
+        {
+          "command": "historyView.closeView",
+          "when": "view == historyView",
+          "group": "navigation@3"
         }
       ],
       "view/item/context": [
         {
-          "command": "selectionSet.removeFile",
-          "when": "view == selectionSetEditorView",
+          "command": "historyView.renameSelection",
+          "when": "view == historyView && viewItem == 'history'",
+          "group": "inline"
+        },
+        {
+          "command": "historyView.removeFile",
+          "when": "view == historyView && viewItem == 'file'",
           "group": "inline"
         }
       ]
@@ -105,5 +111,8 @@
   },
   "scripts": {
     "test": "echo \"No tests yet\""
+  },
+  "dependencies": {
+    "uuid": "^9.0.0"
   }
 }
