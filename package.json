@@ -1,8 +1,8 @@
 {
   "name": "copy-files-to-clipboard-llm",
-  "displayName": "copy-files-to-clipboard-llm",
-  "description": "Copies the contents of selected files in the VS Code explorer (with folder and file names) to the clipboard in a form suited for LLM's",
-  "version": "0.0.3",
+  "displayName": "Selection Set Manager",
+  "description": "Copies and manages sets of selected files for sharing with LLMs or other tools.",
+  "version": "0.1.0",
   "publisher": "AI_Andy__",
   "engines": {
     "vscode": "^1.70.0"
@@ -13,14 +13,55 @@
   ],
   "main": "./extension.js",
   "contributes": {
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "selection-set-explorer",
+          "title": "Selection Sets",
+          "icon": "images/icon.svg" 
+        }
+      ]
+    },
+    "views": {
+      "selection-set-explorer": [
+        {
+          "id": "selectionSetEditorView",
+          "name": "Editing Selection Set",
+          "when": "selectionHistory.isEditing"
+        }
+      ]
+    },
     "commands": [
       {
         "command": "extension.copyFilesToClipboard",
-        "title": "Copy Files to Clipboard (for LLMs)"
+        "title": "Copy Files and Create Selection Set"
       },
       {
         "command": "extension.copyFromHistory",
-        "title": "Copy From History (for LLMs)..."
+        "title": "Copy From Selection Set..."
+      },
+      {
+        "command": "selectionSet.edit",
+        "title": "Edit Set",
+        "icon": "$(edit)"
+      },
+      {
+        "command": "selectionSet.addFile",
+        "title": "Add to Active Selection Set"
+      },
+      {
+        "command": "selectionSet.removeFile",
+        "title": "Remove File from Set"
+      },
+      {
+        "command": "selectionSet.rename",
+        "title": "Rename Set",
+        "icon": "$(edit)"
+      },
+      {
+        "command": "selectionSet.saveAndCopy",
+        "title": "Copy Set to Clipboard and Close",
+        "icon": "$(clippy)"
       }
     ],
     "menus": {
@@ -28,12 +69,36 @@
         {
           "command": "extension.copyFilesToClipboard",
           "when": "explorerResourceIsFolder == false",
-          "group": "navigation"
+          "group": "navigation@1"
         },
         {
           "command": "extension.copyFromHistory",
-          "when": "explorerResourceIsFolder == false && copy-files-to-clipboard-llm.historySize > 0",
-          "group": "navigation"
+          "when": "copy-files-to-clipboard-llm.historySize > 0",
+          "group": "navigation@2"
+        },
+        {
+          "command": "selectionSet.addFile",
+          "when": "selectionHistory.isEditing",
+          "group": "navigation@3"
+        }
+      ],
+      "view/title": [
+        {
+          "command": "selectionSet.saveAndCopy",
+          "when": "view == selectionSetEditorView",
+          "group": "navigation@1"
+        },
+        {
+          "command": "selectionSet.rename",
+          "when": "view == selectionSetEditorView",
+          "group": "navigation@2"
+        }
+      ],
+      "view/item/context": [
+        {
+          "command": "selectionSet.removeFile",
+          "when": "view == selectionSetEditorView",
+          "group": "inline"
         }
       ]
     }

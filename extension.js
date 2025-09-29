@@ -1,141 +1,23 @@
 const vscode = require('vscode');
 const path = require('path');
-
-const SELECTION_HISTORY_KEY = 'copyFilesToClipboard.selectionHistory';
-
-/**
- * A helper function to format a date into a "time ago" string.
- * @param {string} isoString The ISO string of the date to format.
- * @returns {string} A formatted string like "5 minutes ago".
- */
-function formatTimeAgo(isoString) {
-    const date = new Date(isoString);
-    const now = new Date();
-    const seconds = Math.round((now - date) / 1000);
-    const minutes = Math.round(seconds / 60);
-    const hours = Math.round(minutes / 60);
-    const days = Math.round(hours / 24);
-
-    if (seconds < 60) {
-        return 'Just now';
-    } else if (minutes < 60) {
-        return `${minutes} minute${minutes > 1 ? 's' : ''} ago`;
-    } else if (hours < 24) {
-        return `${hours} hour${hours > 1 ? 's' : ''} ago`;
-    } else if (days < 7) {
-        return `${days} day${days > 1 ? 's' : ''} ago`;
-    }
-
-    // Fallback for dates older than a week
-    return date.toLocaleDateString();
-}
+const { HistoryManager } = require('./HistoryManager');
+const { EditableHistoryViewProvider } = require('./EditableHistoryViewProvider');
 
 /**
- * @param {vscode.ExtensionContext} context
+ * Reads the content of the given files, formats them with their relative paths,
+ * and copies the final string to the clipboard.
+ * @param {vscode.Uri[]} files An array of file URIs to copy.
+ * @param {vscode.ExtensionContext} context The extension context.
  */
-function activate(context) {
-    // Command to copy the current selection
-    let copyDisposable = vscode.commands.registerCommand('extension.copyFilesToClipboard', async (fileUri, selectedUris) => {
-        let files = [];
-        if (Array.isArray(selectedUris) && selectedUris.length > 0) {
-            files = selectedUris;
-        } else if (fileUri) {
-            files = [fileUri];
-        } else {
-            vscode.window.showWarningMessage('No file selected!');
-            return;
-        }
-
-        await copyFiles(files, context);
-
-        // Store the selection
-        const filePaths = files.map(uri => uri.fsPath);
-        updateSelectionHistory(filePaths, context);
-    });
-
-    context.subscriptions.push(copyDisposable);
-
-    // Command to show the history and copy a previous selection
-    let historyDisposable = vscode.commands.registerCommand('extension.copyFromHistory', async () => {
-        const history = context.workspaceState.get(SELECTION_HISTORY_KEY, []);
-        if (history.length === 0) {
-            vscode.window.showInformationMessage('No selection history found.');
-            return;
-        }
-
-        const quickPickLabels = ["Last Selection", "Previous Selection", "Oldest Selection"];
-
-        const quickPickItems = history.map((selection, index) => {
-            // Find the common workspace folder for the selected files to create relative paths
-            const workspaceFolder = vscode.workspace.getWorkspaceFolder(vscode.Uri.file(selection.files[0]));
-            const fileList = selection.files.map(filePath => {
-                if (workspaceFolder) {
-                    // Display the path relative to the workspace root for clarity
-                    return path.relative(workspaceFolder.uri.fsPath, filePath);
-                }
-                // Fallback to the base name if not in a workspace
-                return path.basename(filePath);
-            }).join(' | '); // Use a separator for the single-line detail view
-
-            return {
-                label: quickPickLabels[index] || `Selection ${index + 1}`, // Main title
-                description: `(${formatTimeAgo(selection.timestamp)})`,      // "Time ago" next to the title
-                detail: fileList,                                     // List of files below the title
-                filePaths: selection.files
-            };
-        });
-
-        const selectedItem = await vscode.window.showQuickPick(quickPickItems, {
-            placeHolder: 'Select a previous file selection to copy'
-        });
-
-        if (selectedItem) {
-            const fileUris = selectedItem.filePaths.map(filePath => vscode.Uri.file(filePath));
-            await copyFiles(fileUris, context);
-        }
-    });
-
-    context.subscriptions.push(historyDisposable);
-
-    // Initialize the context for the when clauses
-    const history = context.workspaceState.get(SELECTION_HISTORY_KEY, []);
-    vscode.commands.executeCommand('setContext', 'copy-files-to-clipboard-llm.historySize', history.length);
-}
-
-/**
- * @param {string[]} filePaths
- * @param {vscode.ExtensionContext} context
- */
-function updateSelectionHistory(filePaths, context) {
-    let history = context.workspaceState.get(SELECTION_HISTORY_KEY, []);
-
-    const newEntry = {
-        timestamp: new Date().toISOString(),
-        files: filePaths
-    };
-
-    history.unshift(newEntry);
-
-    if (history.length > 3) {
-        history = history.slice(0, 3);
-    }
-    context.workspaceState.update(SELECTION_HISTORY_KEY, history);
-    vscode.commands.executeCommand('setContext', 'copy-files-to-clipboard-llm.historySize', history.length);
-}
-
-/**
- * @param {vscode.Uri[]} files
- * @param {vscode.ExtensionContext} context
- */
-async function copyFiles(files, context) {
+async function copyFilesToClipboard(files, context) {
     if (files.length === 0) {
-        vscode.window.showWarningMessage('No files to copy.');
+        vscode.window.showWarningMessage('No files in the selection set to copy.');
         return;
     }
 
     const workspaceFolder = vscode.workspace.getWorkspaceFolder(files[0]);
     if (!workspaceFolder) {
-        vscode.window.showErrorMessage('Could not find the workspace for the selected files.');
+        vscode.window.showErrorMessage('Could not find a workspace for the selected files. Please open a folder.');
         return;
     }
     const workspaceFolderPath = workspaceFolder.uri.fsPath;
@@ -148,15 +30,148 @@ async function copyFiles(files, context) {
             const relativePath = path.relative(workspaceFolderPath, file.fsPath);
             finalString += `\`\`\`${relativePath}\n${fileContent}\n\`\`\`\n\n`;
         } catch (err) {
-            vscode.window.showErrorMessage(`Error reading file ${file.fsPath}: ${err}`);
+            vscode.window.showErrorMessage(`Error reading file ${file.fsPath}: ${err.message}`);
         }
     }
 
-    await vscode.env.clipboard.writeText(finalString);
-    vscode.window.showInformationMessage('Selected file contents copied to clipboard!');
+    if (finalString) {
+        await vscode.env.clipboard.writeText(finalString);
+        vscode.window.showInformationMessage(`${files.length} file(s) copied to clipboard!`);
+    }
 }
 
-function deactivate() {}
+/**
+ * @param {vscode.ExtensionContext} context
+ */
+function activate(context) {
+    // --- INITIALIZATION ---
+    const historyManager = new HistoryManager(context);
+    const editorViewProvider = new EditableHistoryViewProvider();
+
+    // Register the Tree View for the editor. It will only be visible when the
+    // 'selectionHistory.isEditing' context is true.
+    vscode.window.createTreeView('selectionSetEditorView', {
+        treeDataProvider: editorViewProvider
+    });
+
+
+    // --- COMMAND REGISTRATIONS ---
+
+    // 1. "Copy Files and Create Selection Set"
+    // This is the primary command to create a new, named selection set from the explorer.
+    context.subscriptions.push(vscode.commands.registerCommand('extension.copyFilesToClipboard', async (fileUri, selectedUris) => {
+        let files = [];
+        if (Array.isArray(selectedUris) && selectedUris.length > 0) {
+            files = selectedUris;
+        } else if (fileUri) {
+            files = [fileUri];
+        }
+
+        if (files.length === 0) {
+            vscode.window.showWarningMessage('No file selected!');
+            return;
+        }
+
+        await copyFilesToClipboard(files, context);
+        await historyManager.addHistoryEntry(files);
+    }));
+
+    // 2. "Copy From Selection Set..."
+    // This command opens a Quick Pick to let the user either quick-copy a set
+    // or enter the editing mode for that set.
+    context.subscriptions.push(vscode.commands.registerCommand('extension.copyFromHistory', async () => {
+        const history = historyManager.getHistory();
+        if (history.length === 0) {
+            vscode.window.showInformationMessage('No selection sets found. Create one first!');
+            return;
+        }
+
+        const quickPick = vscode.window.createQuickPick();
+        quickPick.title = 'Select a set to copy, or edit it';
+        quickPick.items = history.map(entry => ({
+            label: entry.name,
+            description: `${entry.files.length} files`,
+            detail: entry.files.map(p => path.basename(p)).join(' | '),
+            historyEntry: entry, // Attach the full data object
+            buttons: [{
+                iconPath: new vscode.ThemeIcon('edit'),
+                tooltip: 'Edit this selection set'
+            }]
+        }));
+
+        // Handles a direct click on an item (quick copy)
+        quickPick.onDidAccept(() => {
+            const selected = quickPick.selectedItems[0];
+            if (selected) {
+                const uris = selected.historyEntry.files.map(f => vscode.Uri.file(f));
+                copyFilesToClipboard(uris, context);
+            }
+            quickPick.hide();
+        });
+
+        // Handles a click on the 'edit' button
+        quickPick.onDidTriggerItemButton(e => {
+            // Load the selected item into our editor view and make it visible
+            editorViewProvider.load(e.item.historyEntry);
+            quickPick.hide();
+        });
+
+        quickPick.onDidHide(() => quickPick.dispose());
+        quickPick.show();
+    }));
+
+    // 3. "Rename Set"
+    // This command is available in the title bar of the editor view.
+    context.subscriptions.push(vscode.commands.registerCommand('selectionSet.rename', () => {
+        editorViewProvider.rename();
+    }));
+
+    // 4. "Add to Active Selection Set"
+    // This command appears in the File Explorer's context menu when the editor is active.
+    context.subscriptions.push(vscode.commands.registerCommand('selectionSet.addFile', (uri) => {
+        editorViewProvider.addFile(uri);
+    }));
+
+
+    // 5. "Remove File from Set"
+    // This command appears in the context menu of an item in our editor view.
+    context.subscriptions.push(vscode.commands.registerCommand('selectionSet.removeFile', (treeItem) => {
+        editorViewProvider.removeFile(treeItem);
+    }));
+
+    // 6. "Copy Set to Clipboard and Close"
+    // This is the final action in the editor view, saving changes and copying.
+    context.subscriptions.push(vscode.commands.registerCommand('selectionSet.saveAndCopy', async () => {
+        if (editorViewProvider.currentItem) {
+            const { id, name, files } = editorViewProvider.currentItem;
+            
+            // Persist the changes to workspace state
+            await historyManager.updateHistoryEntry(id, name, files);
+            
+            // Perform the copy action
+            const uris = files.map(f => vscode.Uri.file(f));
+            await copyFilesToClipboard(uris, context);
+
+            // Hide the editor view and reset its state
+            editorViewProvider.unload();
+            vscode.window.showInformationMessage(`Selection set "${name}" updated and copied!`);
+        }
+    }));
+
+    // --- INITIAL CONTEXT SETUP ---
+    // Initialize the context key for the 'when' clauses in package.json
+    vscode.commands.executeCommand('setContext', 'copy-files-to-clipboard-llm.historySize', historyManager.getHistory().length);
+    // Ensure the editor is hidden on startup
+    vscode.commands.executeCommand('setContext', 'selectionHistory.isEditing', false);
+}
+
+/**
+ * This function is called when the extension is deactivated.
+ */
+function deactivate() {
+    // Clean up context keys to ensure the UI is reset on reload
+    vscode.commands.executeCommand('setContext', 'selectionHistory.isEditing', false);
+}
 
 module.exports = {
     activate,
