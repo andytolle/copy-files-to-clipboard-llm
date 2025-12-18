@@ -3,6 +3,7 @@ const path = require('path');
 const { v4: uuidv4 } = require('uuid');
 
 const SELECTION_HISTORY_KEY = 'copyFilesToClipboard.selectionHistory';
+const MAX_AUTO_SAVED_ITEMS = 20;
 
 // --- Tree Data Provider for the Custom View ---
 
@@ -12,7 +13,7 @@ class HistoryDataProvider {
         this._onDidChangeTreeData = new vscode.EventEmitter();
         this.onDidChangeTreeData = this._onDidChangeTreeData.event;
         this.activeSelectionId = null;
-        this.activeEditorFilePath = null; // Track the single active file in the editor
+        this.activeEditorFilePath = null; 
     }
 
     viewSelection(selectionId) {
@@ -52,14 +53,12 @@ class HistoryDataProvider {
 
             const selectionFiles = new Set(activeSelection.files);
             
-            // Use a Set to ensure the active file path is only added once if it's not in the selection
             const displayPathsSet = new Set(activeSelection.files);
             if (this.activeEditorFilePath) {
                 displayPathsSet.add(this.activeEditorFilePath);
             }
             const displayPaths = Array.from(displayPathsSet);
 
-            // Create a sortable list of objects with relative paths
             const fileItems = displayPaths.map(filePath => ({
                 filePath,
                 relativePath: workspaceFolder ?
@@ -67,7 +66,6 @@ class HistoryDataProvider {
                     path.basename(filePath)
             }));
 
-            // Sort alphabetically by relative path
             fileItems.sort((a, b) => a.relativePath.localeCompare(b.relativePath));
 
             return Promise.resolve(fileItems.map(({ filePath, relativePath }) => {
@@ -78,14 +76,13 @@ class HistoryDataProvider {
                 item.resourceUri = vscode.Uri.file(filePath);
 
                 if (isInSelection) {
-                    item.contextValue = 'file'; // Enables the "Remove" context menu icon
+                    item.contextValue = 'file'; 
                     if (isSelectedInExplorer) {
-                        item.label = { label: relativePath, highlights: [[0, relativePath.length]] }; // Bold effect
+                        item.label = { label: relativePath, highlights: [[0, relativePath.length]] }; 
                     }
                 } else {
-                    // This is the file selected in explorer but not in our set
-                    item.contextValue = 'file-to-add'; // Enables the "Add" context menu icon
-                    item.iconPath = new vscode.ThemeIcon('add'); // Use a neutral plus icon
+                    item.contextValue = 'file-to-add'; 
+                    item.iconPath = new vscode.ThemeIcon('add'); 
                     item.description = "(Not in selection)";
                 }
 
@@ -97,7 +94,7 @@ class HistoryDataProvider {
 
                 return item;
             }));
-        } else { // Root node (the selection itself)
+        } else { // Root node
             const rootItem = new vscode.TreeItem(activeSelection.name, vscode.TreeItemCollapsibleState.Expanded);
             rootItem.contextValue = 'history';
             rootItem.description = `(${activeSelection.files.length} files)`;
@@ -139,41 +136,76 @@ function activate(context) {
     }));
 
     context.subscriptions.push(vscode.commands.registerCommand('extension.copyFromHistory', async () => {
-        const history = context.workspaceState.get(SELECTION_HISTORY_KEY, []);
-        if (history.length === 0) {
+        const loadItems = () => {
+            const history = context.workspaceState.get(SELECTION_HISTORY_KEY, []);
+            return history.map(selection => ({
+                label: selection.name,
+                description: `(${selection.files.length} files) - ${formatTimeAgo(selection.timestamp)}`,
+                detail: selection.files.map(f => path.basename(f)).join(', '),
+                selectionId: selection.id,
+                // Add two buttons: Edit and Trash
+                buttons: [
+                    {
+                        iconPath: new vscode.ThemeIcon('edit'),
+                        tooltip: 'Edit Selection in Sidebar',
+                        type: 'edit'
+                    },
+                    {
+                        iconPath: new vscode.ThemeIcon('trash'),
+                        tooltip: 'Delete Selection',
+                        type: 'delete'
+                    }
+                ]
+            }));
+        };
+
+        const quickPickItems = loadItems();
+
+        if (quickPickItems.length === 0) {
             vscode.window.showInformationMessage('No selection history found.');
             return;
         }
-
-        const quickPickItems = history.map(selection => ({
-            label: selection.name,
-            description: `(${selection.files.length} files) - ${formatTimeAgo(selection.timestamp)}`,
-            detail: selection.files.map(f => path.basename(f)).join(', '),
-            selectionId: selection.id,
-            buttons: [{
-                iconPath: new vscode.ThemeIcon('edit'),
-                tooltip: 'Edit Selection in Sidebar'
-            }]
-        }));
 
         const quickPick = vscode.window.createQuickPick();
         quickPick.items = quickPickItems;
         quickPick.placeholder = 'Select a previous file selection to copy or edit';
 
-        quickPick.onDidAccept(async (e) => {
+        quickPick.onDidAccept(async () => {
             const selectedItem = quickPick.selectedItems[0];
             if (selectedItem) {
+                const history = context.workspaceState.get(SELECTION_HISTORY_KEY, []);
                 const selection = history.find(s => s.id === selectedItem.selectionId);
-                await copyFiles(selection.files.map(f => vscode.Uri.file(f)), context);
-                // Move the used selection to the top of the history
-                updateAndReorderHistory(context, selection.id);
+                if (selection) {
+                    await copyFiles(selection.files.map(f => vscode.Uri.file(f)), context);
+                    updateAndReorderHistory(context, selection.id);
+                }
             }
             quickPick.hide();
         });
 
         quickPick.onDidTriggerItemButton(async (e) => {
-            await vscode.commands.executeCommand('historyView.openInView', e.item.selectionId);
-            quickPick.hide();
+            const buttonType = e.button.type;
+            const selectionId = e.item.selectionId;
+
+            if (buttonType === 'edit') {
+                await vscode.commands.executeCommand('historyView.openInView', selectionId);
+                quickPick.hide();
+            } else if (buttonType === 'delete') {
+                // Handle manual deletion
+                let history = context.workspaceState.get(SELECTION_HISTORY_KEY, []);
+                history = history.filter(s => s.id !== selectionId);
+                
+                await context.workspaceState.update(SELECTION_HISTORY_KEY, history);
+                vscode.commands.executeCommand('setContext', 'copy-files-to-clipboard-llm.historySize', history.length);
+                
+                // If the deleted item was currently open in the view, close the view
+                if (historyDataProvider.activeSelectionId === selectionId) {
+                    historyDataProvider.closeView();
+                }
+
+                // Refresh the Quick Pick items immediately
+                quickPick.items = loadItems();
+            }
         });
 
         quickPick.onDidHide(() => quickPick.dispose());
@@ -201,16 +233,13 @@ function activate(context) {
         const history = context.workspaceState.get(SELECTION_HISTORY_KEY, []);
         const selection = history.find(s => s.id === historyDataProvider.activeSelectionId);
         if (selection) {
-            // Convert file paths from history back to Uris for the copy function
             await copyFiles(selection.files.map(f => vscode.Uri.file(f)), context);
-            // Move the used selection to the top of the history
             updateAndReorderHistory(context, selection.id);
             historyDataProvider.closeView();
         }
     }));
 
     context.subscriptions.push(vscode.commands.registerCommand('historyView.renameSelection', async (historyItem) => {
-        // Safely get the current name, whether label is a string or a TreeItemLabel object
         const currentName = typeof historyItem.label === 'string'
             ? historyItem.label
             : historyItem.label.label;
@@ -221,7 +250,8 @@ function activate(context) {
         });
     
         if (newName) {
-            updateAndReorderHistory(context, historyItem.selectionId, { name: newName });
+            // When renamed, mark isRenamed as true so it persists
+            updateAndReorderHistory(context, historyItem.selectionId, { name: newName, isRenamed: true });
             historyDataProvider.refresh();
         }
     }));
@@ -255,7 +285,6 @@ function activate(context) {
         const selection = history.find(s => s.id === historyDataProvider.activeSelectionId);
 
         if (selection) {
-            // Use a Set to prevent duplicates while adding the new files
             const updatedFiles = Array.from(new Set([...selection.files, ...filePathsToAdd]));
             updateAndReorderHistory(context, selection.id, { files: updatedFiles });
             historyDataProvider.refresh();
@@ -311,53 +340,69 @@ function getSelectedFiles(fileUri, selectedUris) {
     return null;
 }
 
+/**
+ * Enforces the history limit logic:
+ * 1. Keeps ALL items marked as isRenamed: true.
+ * 2. Keeps only the top 20 items that are NOT renamed.
+ * 3. Returns the combined sorted list.
+ */
+function cleanupHistory(history) {
+    // Sort by timestamp desc to ensure we keep the most recent ones
+    history.sort((a, b) => new Date(b.timestamp) - new Date(a.timestamp));
+
+    const renamedItems = history.filter(item => item.isRenamed);
+    const autoItems = history.filter(item => !item.isRenamed);
+
+    // Only keep the most recent 20 auto-generated items
+    const keptAutoItems = autoItems.slice(0, MAX_AUTO_SAVED_ITEMS);
+
+    // Combine and re-sort
+    const combined = [...renamedItems, ...keptAutoItems];
+    return combined.sort((a, b) => new Date(b.timestamp) - new Date(a.timestamp));
+}
+
 function updateSelectionHistory(filePaths, context, name) {
     let history = context.workspaceState.get(SELECTION_HISTORY_KEY, []);
     const newEntry = {
         id: uuidv4(),
         timestamp: new Date().toISOString(),
         name: name,
-        files: filePaths
+        files: filePaths,
+        isRenamed: false // Default to false for new automatic selections
     };
+    
     history.unshift(newEntry);
-    if (history.length > 20) {
-        history = history.slice(0, 20);
-    }
+    
+    // Apply the cleanup logic (keep renamed + 20 auto)
+    history = cleanupHistory(history);
+
     context.workspaceState.update(SELECTION_HISTORY_KEY, history);
     vscode.commands.executeCommand('setContext', 'copy-files-to-clipboard-llm.historySize', history.length);
 }
 
-/**
- * Updates a property of a selection and moves it to the top of the history.
- * @param {vscode.ExtensionContext} context The extension context.
- * @param {string} selectionId The ID of the selection to update.
- * @param {object} [updates] An object with properties to update (e.g., { name: 'New Name' }).
- */
 function updateAndReorderHistory(context, selectionId, updates = {}) {
     let history = context.workspaceState.get(SELECTION_HISTORY_KEY, []);
     const index = history.findIndex(s => s.id === selectionId);
 
     if (index !== -1) {
-        // Get the item and remove it from its current position
         const itemToMove = history.splice(index, 1)[0];
 
-        // Apply any updates and set a new timestamp
         const updatedItem = {
             ...itemToMove,
             ...updates,
             timestamp: new Date().toISOString()
         };
 
-        // Add the updated item to the beginning of the array
         history.unshift(updatedItem);
 
-        // Save the modified history
+        // Apply cleanup logic again (in case a renamed item became un-renamed, or just to be safe)
+        history = cleanupHistory(history);
+
         context.workspaceState.update(SELECTION_HISTORY_KEY, history);
     }
 }
 
 async function copyFiles(files, context) {
-    // This function now expects an array of vscode.Uri objects
     if (!files || files.length === 0) {
         vscode.window.showWarningMessage('No files to copy.');
         return;
@@ -396,7 +441,6 @@ async function copyFiles(files, context) {
         vscode.window.showWarningMessage('No files were copied.');
     }
 }
-
 
 function deactivate() {}
 
