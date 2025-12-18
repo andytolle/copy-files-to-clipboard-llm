@@ -239,6 +239,47 @@ function activate(context) {
         }
     }));
 
+    context.subscriptions.push(vscode.commands.registerCommand('historyView.duplicateSelection', async () => {
+        // 1. Ensure we have an active selection open in the view
+        if (!historyDataProvider.activeSelectionId) return;
+
+        const history = context.workspaceState.get(SELECTION_HISTORY_KEY, []);
+        const currentSelection = history.find(s => s.id === historyDataProvider.activeSelectionId);
+
+        if (!currentSelection) return;
+
+        // 2. Prompt user for a name for the duplicate
+        const newName = await vscode.window.showInputBox({
+            prompt: "Enter a name for the duplicated selection",
+            value: `${currentSelection.name} (Copy)`
+        });
+
+        if (!newName) return; // User cancelled
+
+        // 3. Create the new selection object
+        const newEntry = {
+            id: uuidv4(), // Generate a new ID
+            timestamp: new Date().toISOString(),
+            name: newName,
+            files: [...currentSelection.files], // Copy the file list
+            isRenamed: true // Mark as renamed so it doesn't get auto-deleted
+        };
+
+        // 4. Add to history
+        history.unshift(newEntry);
+        
+        // 5. Run cleanup to ensure we respect the 20-item limit for non-renamed items
+        // (Though this is a renamed item, we still run the sort/clean logic for consistency)
+        const cleanedHistory = cleanupHistory(history);
+
+        await context.workspaceState.update(SELECTION_HISTORY_KEY, cleanedHistory);
+        vscode.commands.executeCommand('setContext', 'copy-files-to-clipboard-llm.historySize', cleanedHistory.length);
+
+        // 6. Switch the view to the newly created duplicate
+        historyDataProvider.viewSelection(newEntry.id);
+        vscode.window.showInformationMessage(`Selection duplicated as "${newName}"`);
+    }));
+
     context.subscriptions.push(vscode.commands.registerCommand('historyView.renameSelection', async (historyItem) => {
         const currentName = typeof historyItem.label === 'string'
             ? historyItem.label

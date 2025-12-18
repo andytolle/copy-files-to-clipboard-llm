@@ -39,6 +39,11 @@
         "icon": "$(edit)"
       },
       {
+        "command": "historyView.duplicateSelection",
+        "title": "Duplicate Selection",
+        "icon": "$(copy)"
+      },
+      {
         "command": "historyView.removeFile",
         "title": "Remove",
         "icon": "$(trash)"
@@ -99,6 +104,11 @@
           "command": "historyView.closeView",
           "when": "view == historyView",
           "group": "navigation@3"
+        },
+        {
+          "command": "historyView.duplicateSelection",
+          "when": "view == historyView",
+          "group": "navigation@2"
         }
       ],
       "view/item/context": [
