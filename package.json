@@ -2,7 +2,7 @@
   "name": "copy-files-to-clipboard-llm",
   "displayName": "copy-files-to-clipboard-llm",
   "description": "Copies the contents of selected files in the VS Code explorer (with folder and file names) to the clipboard in a form suited for LLM's",
-  "version": "0.0.5",
+  "version": "0.0.6",
   "publisher": "AI_Andy__",
   "engines": {
     "vscode": "^1.70.0"
