@@ -165,6 +165,8 @@ function activate(context) {
             if (selectedItem) {
                 const selection = history.find(s => s.id === selectedItem.selectionId);
                 await copyFiles(selection.files.map(f => vscode.Uri.file(f)), context);
+                // Move the used selection to the top of the history
+                updateAndReorderHistory(context, selection.id);
             }
             quickPick.hide();
         });
@@ -201,6 +203,8 @@ function activate(context) {
         if (selection) {
             // Convert file paths from history back to Uris for the copy function
             await copyFiles(selection.files.map(f => vscode.Uri.file(f)), context);
+            // Move the used selection to the top of the history
+            updateAndReorderHistory(context, selection.id);
             historyDataProvider.closeView();
         }
     }));
@@ -217,7 +221,7 @@ function activate(context) {
         });
     
         if (newName) {
-            updateSelectionProperty(context, historyItem.selectionId, 'name', newName);
+            updateAndReorderHistory(context, historyItem.selectionId, { name: newName });
             historyDataProvider.refresh();
         }
     }));
@@ -231,7 +235,7 @@ function activate(context) {
 
         if (selection && !selection.files.includes(filePath)) {
             const updatedFiles = [...selection.files, filePath];
-            updateSelectionProperty(context, selection.id, 'files', updatedFiles);
+            updateAndReorderHistory(context, selection.id, { files: updatedFiles });
             historyDataProvider.refresh();
         }
     }));
@@ -253,7 +257,7 @@ function activate(context) {
         if (selection) {
             // Use a Set to prevent duplicates while adding the new files
             const updatedFiles = Array.from(new Set([...selection.files, ...filePathsToAdd]));
-            updateSelectionProperty(context, selection.id, 'files', updatedFiles);
+            updateAndReorderHistory(context, selection.id, { files: updatedFiles });
             historyDataProvider.refresh();
         }
     }));
@@ -267,7 +271,7 @@ function activate(context) {
 
         if (selection) {
             const updatedFiles = selection.files.filter(f => f !== filePathToRemove);
-            updateSelectionProperty(context, selection.id, 'files', updatedFiles);
+            updateAndReorderHistory(context, selection.id, { files: updatedFiles });
             historyDataProvider.refresh();
         }
     }));
@@ -323,13 +327,31 @@ function updateSelectionHistory(filePaths, context, name) {
     vscode.commands.executeCommand('setContext', 'copy-files-to-clipboard-llm.historySize', history.length);
 }
 
-function updateSelectionProperty(context, selectionId, property, value) {
+/**
+ * Updates a property of a selection and moves it to the top of the history.
+ * @param {vscode.ExtensionContext} context The extension context.
+ * @param {string} selectionId The ID of the selection to update.
+ * @param {object} [updates] An object with properties to update (e.g., { name: 'New Name' }).
+ */
+function updateAndReorderHistory(context, selectionId, updates = {}) {
     let history = context.workspaceState.get(SELECTION_HISTORY_KEY, []);
     const index = history.findIndex(s => s.id === selectionId);
+
     if (index !== -1) {
-        history[index][property] = value;
-        // Also update the timestamp to move it to the top of the history list later if needed
-        history[index].timestamp = new Date().toISOString(); 
+        // Get the item and remove it from its current position
+        const itemToMove = history.splice(index, 1)[0];
+
+        // Apply any updates and set a new timestamp
+        const updatedItem = {
+            ...itemToMove,
+            ...updates,
+            timestamp: new Date().toISOString()
+        };
+
+        // Add the updated item to the beginning of the array
+        history.unshift(updatedItem);
+
+        // Save the modified history
         context.workspaceState.update(SELECTION_HISTORY_KEY, history);
     }
 }
